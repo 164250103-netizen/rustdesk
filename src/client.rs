@@ -415,6 +415,27 @@ impl Client {
         }
     }
 
+    fn resolve_lan_direct_ip(peer_id: &str) -> Option<String> {
+        let lan_peers = hbb_common::config::LanPeers::load();
+        let p = lan_peers.peers.iter().find(|x| x.id == peer_id)?;
+        let mut fallback: Option<String> = None;
+        for ip in p.ip_mac.keys() {
+            let trimmed = ip.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.starts_with("192.168.") || trimmed.starts_with("172.") {
+                return Some(trimmed.to_owned());
+            }
+            if trimmed.starts_with("10.") && !trimmed.starts_with("10.99.") {
+                fallback = Some(trimmed.to_owned());
+            } else if fallback.is_none() && !trimmed.starts_with("169.254.") {
+                fallback = Some(trimmed.to_owned());
+            }
+        }
+        fallback
+    }
+
     /// Start a new connection.
     async fn _start(
         peer: &str,
@@ -450,6 +471,32 @@ impl Client {
                 (0, "".to_owned()),
                 false,
             ));
+        }
+        if LocalConfig::get_option("direct-lan-mode") == "Y" {
+            if let Some(lan_ip) = Self::resolve_lan_direct_ip(peer) {
+                log::info!(
+                    "Direct LAN mode: connecting peer {} via {}:{}",
+                    peer,
+                    lan_ip,
+                    RELAY_PORT + 1
+                );
+                return Ok((
+                    (
+                        connect_tcp_local(
+                            check_port(&lan_ip, RELAY_PORT + 1),
+                            None,
+                            CONNECT_TIMEOUT,
+                        )
+                        .await?,
+                        true,
+                        None,
+                        None,
+                        "TCP",
+                    ),
+                    (0, "".to_owned()),
+                    false,
+                ));
+            }
         }
         // Allow connect to {domain}:{port}
         if hbb_common::is_domain_port_str(peer) {
