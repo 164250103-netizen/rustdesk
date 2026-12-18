@@ -2,7 +2,6 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show InternetAddressType, NetworkInterface;
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -221,9 +220,6 @@ class _ConnectionPageState extends State<ConnectionPage>
 
   final _menuOpen = false.obs;
 
-  static const String _kTencentIdServer = '124.220.81.31';
-  static const String _kTencentKey =
-      'C075BGcvE4lEeKV3aY6WoJOxhhgF4GKY6X35ZJEnW2s=';
   static const String _kOfficialIdServer = 'rs-ny.rustdesk.com';
   static const String _kOfficialKey =
       'OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=';
@@ -232,7 +228,6 @@ class _ConnectionPageState extends State<ConnectionPage>
 
   _QuickConnMode _quickMode = _QuickConnMode.tencent;
   bool _switchingMode = false;
-  String _localLanIp = '';
 
   @override
   void initState() {
@@ -702,52 +697,15 @@ class _ConnectionPageState extends State<ConnectionPage>
     } else {
       detected = _QuickConnMode.tencent;
     }
+    if (detected == _QuickConnMode.tencent && idServer.isNotEmpty) {
+      await bind.mainSetOption(key: 'custom-rendezvous-server', value: '');
+      await bind.mainSetOption(key: 'key', value: '');
+    }
     if (mounted) {
       setState(() {
         _quickMode = detected;
       });
     }
-    await _refreshLocalLanIp();
-  }
-
-  Future<void> _refreshLocalLanIp() async {
-    if (isWeb) return;
-    try {
-      final interfaces = await NetworkInterface.list(
-        type: InternetAddressType.IPv4,
-        includeLoopback: false,
-      );
-      String? bestIp;
-      String? fallbackIp;
-      for (final iface in interfaces) {
-        final name = iface.name.toLowerCase();
-        final isTunnel = name.contains('tun') ||
-            name.contains('tap') ||
-            name.contains('utun') ||
-            name.contains('sing');
-        for (final addr in iface.addresses) {
-          final ip = addr.address;
-          if (ip.startsWith('169.254.') || ip.startsWith('127.')) continue;
-          if (!isTunnel &&
-              (ip.startsWith('192.168.') || ip.startsWith('172.'))) {
-            bestIp = ip;
-            break;
-          }
-          if (!isTunnel && ip.startsWith('10.') && !ip.startsWith('10.99.')) {
-            fallbackIp ??= ip;
-          } else if (fallbackIp == null && !ip.startsWith('10.99.')) {
-            fallbackIp = ip;
-          }
-        }
-        if (bestIp != null) break;
-      }
-      final resolved = bestIp ?? fallbackIp ?? '';
-      if (mounted && resolved != _localLanIp) {
-        setState(() {
-          _localLanIp = resolved;
-        });
-      }
-    } catch (_) {}
   }
 
   Future<void> _switchQuickMode(_QuickConnMode mode) async {
@@ -760,14 +718,13 @@ class _ConnectionPageState extends State<ConnectionPage>
       final oldApiServer = await bind.mainGetApiServer();
       if (mode == _QuickConnMode.tencent) {
         await bind.mainSetLocalOption(key: _kDirectLanModeKey, value: 'N');
-        await bind.mainSetOption(
-            key: 'custom-rendezvous-server', value: _kTencentIdServer);
+        await bind.mainSetOption(key: 'custom-rendezvous-server', value: '');
         await bind.mainSetOption(key: 'relay-server', value: '');
         await bind.mainSetOption(key: 'api-server', value: '');
-        await bind.mainSetOption(key: 'key', value: _kTencentKey);
+        await bind.mainSetOption(key: 'key', value: '');
         await bind.mainSetOption(key: kOptionDirectServer, value: 'Y');
         await bind.mainSetOption(key: kOptionEnableLanDiscovery, value: 'Y');
-        showToast('已切换：腾讯云专线模式');
+        showToast('已切换：线路一（默认专线）');
       } else if (mode == _QuickConnMode.official) {
         await bind.mainSetLocalOption(key: _kDirectLanModeKey, value: 'N');
         await bind.mainSetOption(
@@ -778,15 +735,14 @@ class _ConnectionPageState extends State<ConnectionPage>
         await bind.mainSetOption(key: 'key', value: _kOfficialKey);
         await bind.mainSetOption(key: kOptionDirectServer, value: 'Y');
         await bind.mainSetOption(key: kOptionEnableLanDiscovery, value: 'Y');
-        showToast('已切换：RustDesk 官方公共服务器');
+        showToast('已切换：线路二（公共线路）');
       } else {
         await bind.mainSetLocalOption(key: _kDirectLanModeKey, value: 'Y');
         await bind.mainSetOption(key: kOptionDirectServer, value: 'Y');
         await bind.mainSetOption(key: kOptionEnableLanDiscovery, value: 'Y');
         gFFI.peerTabModel.setCurrentTab(PeerTabIndex.lan.index);
         bind.mainDiscover();
-        await _refreshLocalLanIp();
-        showToast('已切换：WiFi 局域网直连模式');
+        showToast('已切换：局域网直连模式');
       }
       final newApiServer = await bind.mainGetApiServer();
       if (oldApiServer.isNotEmpty &&
@@ -848,12 +804,11 @@ class _ConnectionPageState extends State<ConnectionPage>
         Theme.of(context).textTheme.bodySmall?.color?.withOpacity(0.75);
     String statusText;
     if (_quickMode == _QuickConnMode.tencent) {
-      statusText = '当前：腾讯云专线 (124.220.81.31) · 公网直连/中继通用';
+      statusText = '当前：默认专线 · 公网直连/中继通用';
     } else if (_quickMode == _QuickConnMode.official) {
-      statusText = '当前：官方公共服务器 (rs-ny.rustdesk.com) · 需双方同模式';
+      statusText = '当前：备用公共线路 · 需双方同模式';
     } else {
-      final ipText = _localLanIp.isNotEmpty ? _localLanIp : '未检测到内网IP';
-      statusText = '当前：WiFi局域网直连 · 本机IP: $ipText（点下方设备或输IP直连）';
+      statusText = '当前：局域网直连（同网络下点下方设备直连）';
     }
     return Container(
       constraints: const BoxConstraints(maxWidth: 600),
@@ -870,14 +825,14 @@ class _ConnectionPageState extends State<ConnectionPage>
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text('连接模式:',
+              Text('模式切换:',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
               _buildModeChip(
-                  context, _QuickConnMode.tencent, '腾讯云', Icons.cloud_done_outlined),
+                  context, _QuickConnMode.tencent, '线路一', Icons.cloud_done_outlined),
               _buildModeChip(
-                  context, _QuickConnMode.official, '官方服务器', Icons.public_outlined),
+                  context, _QuickConnMode.official, '线路二', Icons.public_outlined),
               _buildModeChip(
-                  context, _QuickConnMode.lan, 'WiFi局域网', Icons.wifi_outlined),
+                  context, _QuickConnMode.lan, '局域网', Icons.wifi_outlined),
             ],
           ),
           const SizedBox(height: 5),
@@ -895,7 +850,6 @@ class _ConnectionPageState extends State<ConnectionPage>
                 InkWell(
                   onTap: () {
                     bind.mainDiscover();
-                    _refreshLocalLanIp();
                     showToast('正在扫描局域网设备...');
                   },
                   child: Padding(
